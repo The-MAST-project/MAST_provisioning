@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -248,3 +250,64 @@ def test_both_halves_record_fetch_ok() -> None:
     # 'fetch_ok' matches inside 'fetch_okay' and would pass a rename.
     assert re.search(r"\bfetch_ok\s*=", _CLONE_PS1.read_text(encoding="utf-8"))
     assert '"fetch_ok": %s' in _CLONE_SH.read_text(encoding="utf-8")
+
+
+# --- --latest-commits / -LatestCommits ----------------------------------------
+#
+# Opt-in: follow each repo's branch head instead of its pin. The default must stay
+# the pins, since that is what the fleet gets.
+
+
+def test_latest_commits_is_declared_but_never_the_default() -> None:
+    ps1 = _CLONE_PS1.read_text(encoding="utf-8")
+    sh = _CLONE_SH.read_text(encoding="utf-8")
+    assert "[switch] $LatestCommits" in ps1  # a [switch] is $false unless given
+    assert "LATEST_COMMITS=0" in sh
+    assert "--latest-commits)" in sh
+
+
+def test_latest_commits_implies_update_and_drops_the_pin_in_both_halves() -> None:
+    ps1 = _CLONE_PS1.read_text(encoding="utf-8")
+    sh = _CLONE_SH.read_text(encoding="utf-8")
+    assert re.search(r"if \(\$LatestCommits\)\s*\{\s*\$Update\s*=", ps1)
+    assert re.search(r"if \(\$LatestCommits -and \$rev\)\s*\{.*?\$rev = ''", ps1, re.DOTALL)
+    assert "--latest-commits) LATEST_COMMITS=1; UPDATE=1" in sh
+    assert re.search(r'LATEST_COMMITS" -eq 1 \] && \[ -n "\$rev" \][^f]*rev=""', sh, re.DOTALL)
+
+
+def test_latest_commits_returns_a_detached_clone_to_its_branch() -> None:
+    """A clone left detached at a pin has no upstream, so `merge --ff-only @{u}` alone
+    would fail and leave it on the pin. The branch must be checked out first, and an
+    existing local branch must never be reset (`checkout -B` would)."""
+    for script in (_CLONE_PS1, _CLONE_SH):
+        text = script.read_text(encoding="utf-8")
+        assert "symbolic-ref" in text, script.name
+        assert "--track" in text, script.name
+        assert "checkout -B" not in text and "'-B'" not in text, script.name
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_latest_commits_dry_run_follows_branches_and_default_keeps_pins(tmp_path: Path) -> None:
+    """Behavioural, network-free: --dry-run prints the plan and clones nothing."""
+
+    def plan(*extra: str) -> str:
+        done = subprocess.run(
+            ["bash", str(_CLONE_SH), "--top", str(tmp_path), "--role", _ROLE, "--dry-run", *extra],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout + done.stderr
+
+    pinned = [r for r in _unit_rows(_read_manifest(_MANIFEST)[0]) if r[3]]
+    assert pinned, "the unit role has no pinned rows; this test needs one"
+
+    default = plan()
+    latest = plan("--latest-commits")
+    for _dir, _repo, _branch, rev in pinned:
+        assert f"pinned at {rev}" in default
+        assert f"pinned at {rev}" not in latest
+        assert f"ignoring the pinned rev '{rev}'" in latest
+    assert "ignoring the pinned rev" not in default
