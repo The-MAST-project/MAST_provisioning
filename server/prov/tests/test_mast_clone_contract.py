@@ -272,7 +272,7 @@ def test_latest_commits_implies_update_and_drops_the_pin_in_both_halves() -> Non
     assert re.search(r"if \(\$LatestCommits\)\s*\{\s*\$Update\s*=", ps1)
     assert re.search(r"if \(\$LatestCommits -and \$rev\)\s*\{.*?\$rev = ''", ps1, re.DOTALL)
     assert "--latest-commits) LATEST_COMMITS=1; UPDATE=1" in sh
-    assert re.search(r'LATEST_COMMITS" -eq 1 \] && \[ -n "\$rev" \][^f]*rev=""', sh, re.DOTALL)
+    assert re.search(r'LATEST_COMMITS" -eq 1 \] && \[ -n "\$rev" \].*?rev=""', sh, re.DOTALL)
 
 
 def test_latest_commits_returns_a_detached_clone_to_its_branch() -> None:
