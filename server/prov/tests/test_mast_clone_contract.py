@@ -40,7 +40,7 @@ EXPECTED_UV_VERSION = "0.11.33"
 #: including ones no assertion below covers. Taken over LF-normalized text, not
 #: raw bytes: the CI matrix checks out on both platforms and a Windows checkout
 #: rewrites the line endings, so a byte digest would differ by platform alone.
-EXPECTED_CLONE_PS1_SHA256 = "d0733f1eb9cb3985aa8542a86503cf736538541755f4b6cb7397d69f8957724c"
+EXPECTED_CLONE_PS1_SHA256 = "810a2cc786f145eb227547e0b6d5d98d3cbd9d6b2f5849f1779bb0b667cdb1f5"
 
 #: Parameters provide-mast.ps1 passes, or relies on existing.
 REQUIRED_PARAMETERS = ("Top", "Role", "Transport", "Update", "DryRun")
