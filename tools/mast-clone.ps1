@@ -62,6 +62,14 @@
   For folders that already exist, fast-forward them. Without this they are only
   fetched.
 
+.PARAMETER LatestCommits
+  Check every repo out at the head of its branch instead of at the revision pinned
+  in mast-repos.tsv. Implies -Update: an existing clone that is detached at a pin is
+  put back on its branch and fast-forwarded (a dirty tree is left alone, as with
+  -Update). The requirements files are read after the checkout, so the venv is
+  built from the LATEST requirements.txt of each repo. Not the default -- the fleet
+  gets the pins. A -Branch override still chooses which branch is followed.
+
 .PARAMETER DryRun
   Print what would happen; change nothing.
 
@@ -96,11 +104,16 @@ param(
 
     [switch] $Update,
 
+    [switch] $LatestCommits,
+
     [switch] $DryRun
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Following the branch heads means moving existing clones, so it implies -Update.
+if ($LatestCommits) { $Update = [System.Management.Automation.SwitchParameter]::new($true) }
 
 $Org = 'The-MAST-project'
 $Manifest = Join-Path $PSScriptRoot 'mast-repos.tsv'
@@ -379,6 +392,10 @@ foreach ($row in $rows) {
             $rev = ''
         }
     }
+    if ($LatestCommits -and $rev) {
+        Write-Info ("{0}: -LatestCommits, ignoring the pinned rev '{1}'" -f $row.Dir, $rev)
+        $rev = ''
+    }
     if (-not $pin) { throw ("{0}: no branch in manifest and no -Branch override" -f $row.Dir) }
 
     $cloned += $row.Dir
@@ -443,6 +460,23 @@ foreach ($row in $rows) {
                 }
             }
             else {
+                if ($LatestCommits) {
+                    # A clone left detached at a pin has no upstream, so 'merge @{u}'
+                    # would fail. Return to the branch first; create it from origin
+                    # when this clone never had it, never reset an existing one.
+                    $onBranch = ''
+                    & git -C $dest symbolic-ref --quiet --short HEAD 2>$null | ForEach-Object { $onBranch = $_.Trim() }
+                    if ($onBranch -ne $pin) {
+                        Write-Info ("{0}: switching to branch {1}" -f $row.Dir, $pin)
+                        $have = $false
+                        & git -C $dest show-ref --verify --quiet "refs/heads/$pin"
+                        if ($LASTEXITCODE -eq 0) { $have = $true }
+                        $ok = $false
+                        if ($have) { $ok = Invoke-Git @('-C', $dest, 'checkout', $pin) }
+                        else { $ok = Invoke-Git @('-C', $dest, 'checkout', '-b', $pin, '--track', "origin/$pin") }
+                        if (-not $ok) { throw ("{0}: cannot check out branch '{1}'" -f $row.Dir, $pin) }
+                    }
+                }
                 Write-Info ("{0}: fast-forwarding" -f $row.Dir)
                 if (-not (Invoke-Git @('-C', $dest, 'merge', '--ff-only', '@{u}'))) {
                     Write-Warn ("{0}: not a fast-forward, left alone" -f $row.Dir)

@@ -49,6 +49,7 @@ TOP=""
 ROLES=""
 TRANSPORT="https"
 UPDATE=0
+LATEST_COMMITS=0
 DRY_RUN=0
 DIRECT_HTTP=0
 DEFAULT_PROXY="http://bcproxy.weizmann.ac.il:8080"
@@ -129,6 +130,12 @@ Options:
                          default HEAD -- see mast-repos.tsv for why that matters.
   --update               For folders that already exist, fast-forward them.
                          Without this, existing folders are only fetched.
+  --latest-commits       Check every repo out at the head of its branch instead of
+                         the revision pinned in mast-repos.tsv. Implies --update
+                         (an existing clone detached at a pin is returned to its
+                         branch and fast-forwarded; a dirty tree is left alone).
+                         Requirements are read after checkout, so the venv is built
+                         from each repo's LATEST requirements.txt. Not the default.
   --dry-run              Print what would happen; change nothing.
   -h, --help             This help.
 EOF
@@ -142,6 +149,7 @@ while [ $# -gt 0 ]; do
         --https)   TRANSPORT="https"; shift ;;
         --direct-http) DIRECT_HTTP=1; shift ;;
         --update)  UPDATE=1; shift ;;
+        --latest-commits) LATEST_COMMITS=1; UPDATE=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         --branch)
             ov="${2:-}"
@@ -358,6 +366,10 @@ while IFS=$'\t' read -r dir repo roles manifest_branch manifest_rev; do
         warn "$dir: --branch override '$branch' displaces the pinned rev '$rev'"
         rev=""
     fi
+    if [ "$LATEST_COMMITS" -eq 1 ] && [ -n "$rev" ]; then
+        info "$dir: --latest-commits, ignoring the pinned rev '$rev'"
+        rev=""
+    fi
     [ -n "$branch" ] || die "$dir: no branch in manifest and no --branch override"
     CLONED+=("$dir")
     PROV_DIRS+=("$dir"); PROV_REPOS+=("$repo"); PROV_BRANCHES+=("$branch"); PROV_REVS+=("$rev")
@@ -404,6 +416,18 @@ while IFS=$'\t' read -r dir repo roles manifest_branch manifest_rev; do
                 run git -C "$dest" checkout --detach "$rev" \
                     || die "$dir: cannot check out pinned rev '$rev'"
             else
+                if [ "$LATEST_COMMITS" -eq 1 ] \
+                   && [ "$(git -C "$dest" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '')" != "$branch" ]; then
+                    # A clone detached at a pin has no upstream; return to the branch
+                    # (create it from origin only if absent, never reset an existing one).
+                    info "$dir: switching to branch $branch"
+                    if git -C "$dest" show-ref --verify --quiet "refs/heads/$branch"; then
+                        run git -C "$dest" checkout "$branch" || die "$dir: cannot check out branch '$branch'"
+                    else
+                        run git -C "$dest" checkout -b "$branch" --track "origin/$branch" \
+                            || die "$dir: cannot check out branch '$branch'"
+                    fi
+                fi
                 info "$dir: fast-forwarding"
                 run git -C "$dest" merge --ff-only @{u} || warn "$dir: not a fast-forward, left alone"
             fi
